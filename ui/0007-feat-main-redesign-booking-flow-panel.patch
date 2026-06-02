@@ -1,14 +1,14 @@
-From 3bbdf34469617952becbb0523ca17eb66b7a82f8 Mon Sep 17 00:00:00 2001
+From 8040bade15119b3a7689591d71f565571c77eba0 Mon Sep 17 00:00:00 2001
 From: Vikram-Kumar <Vikram-Kumar@ibm.com>
-Date: Tue, 2 Jun 2026 11:38:56 +0100
+Date: Tue, 2 Jun 2026 11:44:42 +0100
 Subject: [PATCH] feat(search): redesign booking flow panel with map toggle and
  scroll regressions
 
 ---
  .../search.booking-flow-regression.test.ts    |  37 ++
- ui/src/pages/search.tsx                       | 499 ++++++++++--------
+ ui/src/pages/search.tsx                       | 354 +++++++++++-------
  ui/src/styles/Search.css                      |  40 ++
- 3 files changed, 344 insertions(+), 232 deletions(-)
+ 3 files changed, 306 insertions(+), 125 deletions(-)
  create mode 100644 ui/src/__tests__/search.booking-flow-regression.test.ts
 
 diff --git a/ui/src/__tests__/search.booking-flow-regression.test.ts b/ui/src/__tests__/search.booking-flow-regression.test.ts
@@ -56,42 +56,10 @@ index 00000000..d35e578b
 +});
 \ No newline at end of file
 diff --git a/ui/src/pages/search.tsx b/ui/src/pages/search.tsx
-index a13e45d7..1b21d8a5 100644
+index d416ef80..1b21d8a5 100644
 --- a/ui/src/pages/search.tsx
 +++ b/ui/src/pages/search.tsx
-@@ -29,7 +29,6 @@ import {
-   IoTime as TimeIcon,
-   IoTimerOutline as TimerIcon,
-   IoCalendarOutline as CalendarIcon,
--  IoPerson as NamesIcon,
- } from "react-icons/io5";
- import ErrorText from "../types/ErrorText";
- import { NextRouter } from "next/router";
-@@ -41,6 +40,7 @@ import {
-   Loader as IconLoad,
-   Calendar as IconCalendar,
-   RefreshCw as IconRefresh,
-+  UserCheck as IconUserCheck,
- } from "react-feather";
- import { Calendar, momentLocalizer } from "react-big-calendar";
- import CustomToolbar from "@/components/calendar/CustomToolbar";
-@@ -79,7 +79,6 @@ import IconTextButton from "@/components/IconTextButton";
- import DateUtil from "@/util/DateUtil";
- import BrowserUtil from "@/util/BrowserUtil";
- import RendererUtils from "@/util/RendererUtils";
--import SpaceApprovalIcon from "@/components/SpaceApprovalIcon";
- 
- interface State {
-   earliestEnterDate: Date;
-@@ -98,7 +97,6 @@ interface State {
-   errorText: string;
-   loading: boolean;
-   listView: boolean;
--  showBookerNamesOnMap: boolean;
-   prefEnterTime: number;
-   prefWorkdayStart: number;
-   prefWorkdayEnd: number;
-@@ -149,7 +147,7 @@ interface Props {
+@@ -147,7 +147,7 @@ interface Props {
    t: TranslationFunc;
  }
  
@@ -100,173 +68,25 @@ index a13e45d7..1b21d8a5 100644
    data: Space[];
    locations: Location[];
    mapData: any;
-@@ -203,11 +201,6 @@ class Search extends React.Component<Props, State> {
-           BrowserUtil.LOCAL_STORAGE_KEY_SEARCH_VIEW,
-           "0",
-         ) === "1")(),
--      showBookerNamesOnMap: (() =>
--        BrowserUtil.tryLocalStorageGetItem(
--          BrowserUtil.LOCAL_STORAGE_KEY_SEARCH_BOOKER_NAMES,
--          "0",
--        ) === "1")(),
-       prefEnterTime: 0,
-       prefWorkdayStart: 0,
-       prefWorkdayEnd: 0,
-@@ -731,6 +724,13 @@ class Search extends React.Component<Props, State> {
+@@ -724,7 +724,7 @@ class Search extends React.Component<Props, State> {
        return;
      }
      if (item.available) {
+-      if (RuntimeConfig.INFOS.disableBookingCreation) {
 +      if (this.isBookingCreationDisabled()) {
-+        this.setState({
-+          showError: true,
-+          errorText: this.props.t("errorBookingCreationDisabled"),
-+        });
-+        return;
-+      }
-       this.setState(
-         {
-           showConfirm: true,
-@@ -825,55 +825,16 @@ class Search extends React.Component<Props, State> {
-           : "default",
-       backgroundColor: this.getAvailabilityStyle(item, bookings),
-       borderRadius: item.shape === "circle" ? "50%" : undefined,
--      clipPath:
--        item.shape === "trapezoid"
--          ? "polygon(20% 0%, 80% 0%, 100% 100%, 0% 100%)"
--          : undefined,
-     };
-     const textStyle: React.CSSProperties = {
-       textAlign: "center",
-     };
--    const innerStyle: React.CSSProperties = {
--      transform: `rotate(${-item.rotation}deg)`,
--      display: "flex",
--      flexDirection: "column",
--      alignItems: "center",
--      justifyContent: "center",
--      width: "100%",
--      height: "100%",
--    };
-     const className =
-       "space space-box" +
-       (item.width < item.height ? " space-box-vertical" : "");
--    const showBookerNames =
--      this.state.showBookerNamesOnMap && RuntimeConfig.INFOS.showNames;
--    const bookedEntry = item.rawBookings[0];
--    const bookerName = bookedEntry
--      ? (RuntimeConfig.INFOS.showNames
--          ? RendererUtils.fullname(
--              bookedEntry.userFirstname,
--              bookedEntry.userLastname,
--            )
--          : "") || bookedEntry.userEmail
--      : "";
--    const freeFrom = bookedEntry
--      ? this.props.t("freeFrom", {
--          time: Formatting.getBookingDateFormatter().format(
--            DateUtil.getNextFreeEnterTime(new Date(bookedEntry.leave)),
--          ),
--        })
--      : "";
--    let tooltipHtml: string;
--    let labelText: string;
--    if (showBookerNames && bookedEntry) {
--      tooltipHtml = `<div class="text-center">${RendererUtils.escapeHtml(item.name)}<br/>${freeFrom}</div>`;
--      labelText = bookerName || item.name;
--    } else {
--      tooltipHtml = bookedEntry
--        ? `<div class="text-center">${RendererUtils.suffixIfDefined(RendererUtils.escapeHtml(bookerName ?? ""), "<br/>")}${freeFrom}</div>`
--        : this.props.t("free");
--      labelText = item.name;
--    }
-+    const tooltipHtml = item.rawBookings[0]
-+      ? `<div class="text-center">${RendererUtils.suffixIfDefined(item.rawBookings[0].userEmail, "<br/>")}${this.props.t("freeFrom", { time: Formatting.getBookingDateFormatter().format(DateUtil.getNextFreeEnterTime(new Date(item.rawBookings[0].leave))) })}</div>`
-+      : this.props.t("free");
-     return (
-       <div
-         key={item.id}
-@@ -883,10 +844,10 @@ class Search extends React.Component<Props, State> {
-         data-tooltip-html-content={tooltipHtml}
-         onClick={() => this.onSpaceSelect(item)}
-       >
--        <div style={innerStyle}>
--          {item.approvalRequired && <SpaceApprovalIcon />}
--          <p style={textStyle}>{labelText}</p>
--        </div>
-+        {item.approvalRequired && (
-+          <IconUserCheck size={16} className="position-absolute top-0 end-0" />
-+        )}
-+        <p style={textStyle}>{item.name}</p>
-       </div>
-     );
-   };
-@@ -915,18 +876,14 @@ class Search extends React.Component<Props, State> {
-       >
-         <div className="ms-2 me-auto space-list-item-div">
-           <div className="fw-bold space-list-item-content">{item.name}</div>
--          {RuntimeConfig.INFOS.showNames &&
--            bookings.map((booking) => (
--              <div
--                key={booking.user.id}
--                className="space-list-item-content space-list-item-text"
--              >
--                {RendererUtils.fullname(
--                  booking.user.firstname,
--                  booking.user.lastname,
--                ) || booking.user.email}
--              </div>
--            ))}
-+          {bookings.map((booking) => (
-+            <div
-+              key={booking.user.id}
-+              className="space-list-item-content space-list-item-text"
-+            >
-+              {booking.user.email}
-+            </div>
-+          ))}
-         </div>
-         <span className="badge badge-pill" style={{ backgroundColor: bgColor }}>
-           {bookerCount}
-@@ -997,6 +954,14 @@ class Search extends React.Component<Props, State> {
+         this.setState({
+           showError: true,
+           errorText: this.props.t("errorBookingCreationDisabled"),
+@@ -954,7 +954,7 @@ class Search extends React.Component<Props, State> {
      if (e) {
        e.preventDefault();
      }
+-    if (RuntimeConfig.INFOS.disableBookingCreation) {
 +    if (this.isBookingCreationDisabled()) {
-+      this.setState({
-+        showConfirm: false,
-+        showError: true,
-+        errorText: this.props.t("errorBookingCreationDisabled"),
-+      });
-+      return;
-+    }
-     if (this.state.selectedSpace == null) {
-       return;
-     }
-@@ -1041,7 +1006,7 @@ class Search extends React.Component<Props, State> {
        this.setState({
-         confirmingBooking: false,
          showConfirm: false,
--        showError: true,
-+        showError: code != 0,
-         errorText: ErrorText.getTextForAppCode(code, this.props.t),
-       });
-     }
-@@ -1068,7 +1033,7 @@ class Search extends React.Component<Props, State> {
-         const code: number = AjaxError.getAppErrorCode(e);
-         this.setState({
-           loading: false,
--          showError: true,
-+          showError: code != 0,
-           errorText: ErrorText.getTextForAppCode(code, this.props.t),
-         });
-       });
-@@ -1156,12 +1121,84 @@ class Search extends React.Component<Props, State> {
-         BrowserUtil.LOCAL_STORAGE_KEY_SEARCH_VIEW,
-         this.state.listView ? "1" : "0",
-       );
--      if (!this.state.listView) {
--        requestAnimationFrame(() => this.centerMap());
--      }
+         showError: true,
+@@ -1124,6 +1124,81 @@ class Search extends React.Component<Props, State> {
      });
    };
  
@@ -348,7 +168,7 @@ index a13e45d7..1b21d8a5 100644
    getLocationAttributeRows = () => {
      const location = this.getLocation();
      if (!location) {
-@@ -1990,18 +2027,18 @@ class Search extends React.Component<Props, State> {
+@@ -1952,18 +2027,18 @@ class Search extends React.Component<Props, State> {
            </div>
          </div>
          <div className="content">
@@ -374,7 +194,7 @@ index a13e45d7..1b21d8a5 100644
                  <InputGroup>
                    <Form.Select
                      required={true}
-@@ -2042,202 +2079,199 @@ class Search extends React.Component<Props, State> {
+@@ -2004,170 +2079,199 @@ class Search extends React.Component<Props, State> {
                      />
                    </Button>
                  </InputGroup>
@@ -535,13 +355,13 @@ index a13e45d7..1b21d8a5 100644
 -                    if (!this.state.selectionAllDay) {
 -                      this.resetEnterTime = new Date(this.state.enter);
 -                      this.resetLeaveTime = new Date(this.state.leave);
--                      this.updateEnterAndLeaveDate(
++                    if (this.state.selectionMultiDay) {
+                       this.updateEnterAndLeaveDate(
 -                        DateUtil.setHoursToMin(this.state.enter),
 -                        DateUtil.setHoursToMax(this.state.leave),
 -                      );
 -                    } else {
-+                    if (this.state.selectionMultiDay) {
-                       this.updateEnterAndLeaveDate(
+-                      this.updateEnterAndLeaveDate(
 -                        this.resetEnterTime ?? null,
 -                        this.resetLeaveTime ?? null,
 +                        null,
@@ -635,16 +455,17 @@ index a13e45d7..1b21d8a5 100644
  
              {hint}
  
+             <Alert
+               variant="warning"
+               className="margin-top-10 margin-bottom-0"
+-              hidden={!RuntimeConfig.INFOS.disableBookingCreation}
++              hidden={!this.isBookingCreationDisabled()}
+             >
+               {this.props.t("bookingCreationDisabled")}
+             </Alert>
+ 
 -            <Form.Group className="d-flex margin-top-10">
 -              <div className="me-2">
-+            <Alert
-+              variant="warning"
-+              className="margin-top-10 margin-bottom-0"
-+              hidden={!this.isBookingCreationDisabled()}
-+            >
-+              {this.props.t("bookingCreationDisabled")}
-+            </Alert>
-+
 +            <div className="search-step-card margin-top-10">
 +              <div className="search-step-title">
                  <MapIcon
@@ -652,18 +473,9 @@ index a13e45d7..1b21d8a5 100644
                    color={"#555"}
 -                  height="20px"
 -                  width="20px"
-+                  height="18px"
-+                  width="18px"
-                 />
-+                <span>{this.props.t("map")}</span>
-               </div>
--              <div
--                className={`ms-2 ${
--                  RuntimeConfig.INFOS.showNames && !this.state.listView
--                    ? "w-50"
--                    : "w-100"
--                }`}
--              >
+-                />
+-              </div>
+-              <div className="ms-2 w-100">
 -                <Form.Check
 -                  disabled={!this.state.locationId}
 -                  type="switch"
@@ -672,42 +484,11 @@ index a13e45d7..1b21d8a5 100644
 -                  label={this.props.t("map")}
 -                  aria-label={this.props.t("map")}
 -                  id="switch-control"
--                />
--              </div>
--              {RuntimeConfig.INFOS.showNames && !this.state.listView && (
--                <>
--                  <div className="me-2 ms-3">
--                    <NamesIcon
--                      title={this.props.t("names")}
--                      color={"#555"}
--                      height="20px"
--                      width="20px"
--                    />
--                  </div>
--                  <div className="ms-2 w-50">
--                    <Form.Check
--                      type="switch"
--                      checked={this.state.showBookerNamesOnMap}
--                      onChange={() =>
--                        this.setState(
--                          {
--                            showBookerNamesOnMap:
--                              !this.state.showBookerNamesOnMap,
--                          },
--                          () =>
--                            BrowserUtil.tryLocalStorageSetItem(
--                              BrowserUtil.LOCAL_STORAGE_KEY_SEARCH_BOOKER_NAMES,
--                              this.state.showBookerNamesOnMap ? "1" : "0",
--                            ),
--                        )
--                      }
--                      label={this.props.t("names")}
--                      aria-label={this.props.t("names")}
--                      id="switch-booker-names"
--                    />
--                  </div>
--                </>
--              )}
++                  height="18px"
++                  width="18px"
+                 />
++                <span>{this.props.t("map")}</span>
+               </div>
 -            </Form.Group>
 +              <Form.Group className="d-flex">
 +                <div className="w-100">
@@ -727,10 +508,11 @@ index a13e45d7..1b21d8a5 100644
            </Form>
          </div>
        </div>
-@@ -2565,6 +2599,7 @@ class Search extends React.Component<Props, State> {
+@@ -2495,7 +2599,7 @@ class Search extends React.Component<Props, State> {
                variant="primary"
                disabled={
                  this.state.confirmingBooking ||
+-                RuntimeConfig.INFOS.disableBookingCreation ||
 +                this.isBookingCreationDisabled() ||
                  (this.state.recurrence.active &&
                    this.state.recurrence.finalNumBookings === 0)
