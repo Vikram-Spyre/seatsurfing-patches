@@ -1,16 +1,62 @@
-From d7f06947127a975d5f51502af61be42b52f6972c Mon Sep 17 00:00:00 2001
+From 3bbdf34469617952becbb0523ca17eb66b7a82f8 Mon Sep 17 00:00:00 2001
 From: Vikram-Kumar <Vikram-Kumar@ibm.com>
-Date: Tue, 2 Jun 2026 10:26:02 +0100
-Subject: [PATCH] feat(search): redesign booking flow panel for faster first
- booking
+Date: Tue, 2 Jun 2026 11:38:56 +0100
+Subject: [PATCH] feat(search): redesign booking flow panel with map toggle and
+ scroll regressions
 
 ---
- ui/src/pages/search.tsx  | 492 +++++++++++++++++++++------------------
- ui/src/styles/Search.css |  40 ++++
- 2 files changed, 301 insertions(+), 231 deletions(-)
+ .../search.booking-flow-regression.test.ts    |  37 ++
+ ui/src/pages/search.tsx                       | 499 ++++++++++--------
+ ui/src/styles/Search.css                      |  40 ++
+ 3 files changed, 344 insertions(+), 232 deletions(-)
+ create mode 100644 ui/src/__tests__/search.booking-flow-regression.test.ts
 
+diff --git a/ui/src/__tests__/search.booking-flow-regression.test.ts b/ui/src/__tests__/search.booking-flow-regression.test.ts
+new file mode 100644
+index 00000000..d35e578b
+--- /dev/null
++++ b/ui/src/__tests__/search.booking-flow-regression.test.ts
+@@ -0,0 +1,37 @@
++import fs from "node:fs";
++import path from "node:path";
++import { describe, expect, it } from "vitest";
++
++const searchPagePath = path.resolve(__dirname, "../pages/search.tsx");
++const searchStylesPath = path.resolve(__dirname, "../styles/Search.css");
++
++describe("Search booking flow regression", () => {
++  it("keeps the map toggle section in the search form", () => {
++    const source = fs.readFileSync(searchPagePath, "utf8");
++
++    expect(source).toContain('id="switch-control"');
++    expect(source).toContain('label={this.props.t("map")}');
++    expect(source).toContain("checked={!this.state.listView}");
++  });
++
++  it("does not force map mode on mount", () => {
++    const source = fs.readFileSync(searchPagePath, "utf8");
++
++    expect(source).not.toContain("this.setState({ listView: false })");
++    expect(source).not.toContain("BrowserUtil.LOCAL_STORAGE_KEY_SEARCH_VIEW,\n        \"0\"");
++  });
++
++  it("keeps config panel content scrollable", () => {
++    const css = fs.readFileSync(searchStylesPath, "utf8");
++
++    expect(css).toContain(".container-search-config .content {");
++    expect(css).toContain("overflow-y: auto;");
++  });
++
++  it("does not include desktop overrides that disable panel scrolling", () => {
++    const css = fs.readFileSync(searchStylesPath, "utf8");
++
++    expect(css).not.toContain("max-height: none;");
++    expect(css).not.toContain("overflow-y: visible;");
++  });
++});
+\ No newline at end of file
 diff --git a/ui/src/pages/search.tsx b/ui/src/pages/search.tsx
-index a13e45d7..8061b580 100644
+index a13e45d7..1b21d8a5 100644
 --- a/ui/src/pages/search.tsx
 +++ b/ui/src/pages/search.tsx
 @@ -29,7 +29,6 @@ import {
@@ -45,6 +91,15 @@ index a13e45d7..8061b580 100644
    prefEnterTime: number;
    prefWorkdayStart: number;
    prefWorkdayEnd: number;
+@@ -149,7 +147,7 @@ interface Props {
+   t: TranslationFunc;
+ }
+ 
+-class Search extends React.Component<Props, State> {
++export class Search extends React.Component<Props, State> {
+   data: Space[];
+   locations: Location[];
+   mapData: any;
 @@ -203,11 +201,6 @@ class Search extends React.Component<Props, State> {
            BrowserUtil.LOCAL_STORAGE_KEY_SEARCH_VIEW,
            "0",
@@ -61,7 +116,7 @@ index a13e45d7..8061b580 100644
        return;
      }
      if (item.available) {
-+      if (RuntimeConfig.INFOS.disableBookingCreation) {
++      if (this.isBookingCreationDisabled()) {
 +        this.setState({
 +          showError: true,
 +          errorText: this.props.t("errorBookingCreationDisabled"),
@@ -176,7 +231,7 @@ index a13e45d7..8061b580 100644
      if (e) {
        e.preventDefault();
      }
-+    if (RuntimeConfig.INFOS.disableBookingCreation) {
++    if (this.isBookingCreationDisabled()) {
 +      this.setState({
 +        showConfirm: false,
 +        showError: true,
@@ -205,7 +260,7 @@ index a13e45d7..8061b580 100644
            errorText: ErrorText.getTextForAppCode(code, this.props.t),
          });
        });
-@@ -1156,12 +1121,80 @@ class Search extends React.Component<Props, State> {
+@@ -1156,12 +1121,84 @@ class Search extends React.Component<Props, State> {
          BrowserUtil.LOCAL_STORAGE_KEY_SEARCH_VIEW,
          this.state.listView ? "1" : "0",
        );
@@ -215,6 +270,10 @@ index a13e45d7..8061b580 100644
      });
    };
  
++  isBookingCreationDisabled = () => {
++    return Boolean((RuntimeConfig.INFOS as any).disableBookingCreation);
++  };
++
 +  setAllDaySelection = (enabled: boolean, onDone?: () => void) => {
 +    if (enabled === this.state.selectionAllDay) {
 +      onDone?.();
@@ -289,7 +348,7 @@ index a13e45d7..8061b580 100644
    getLocationAttributeRows = () => {
      const location = this.getLocation();
      if (!location) {
-@@ -1990,18 +2023,18 @@ class Search extends React.Component<Props, State> {
+@@ -1990,18 +2027,18 @@ class Search extends React.Component<Props, State> {
            </div>
          </div>
          <div className="content">
@@ -315,7 +374,7 @@ index a13e45d7..8061b580 100644
                  <InputGroup>
                    <Form.Select
                      required={true}
-@@ -2042,202 +2075,198 @@ class Search extends React.Component<Props, State> {
+@@ -2042,202 +2079,199 @@ class Search extends React.Component<Props, State> {
                      />
                    </Button>
                  </InputGroup>
@@ -581,7 +640,7 @@ index a13e45d7..8061b580 100644
 +            <Alert
 +              variant="warning"
 +              className="margin-top-10 margin-bottom-0"
-+              hidden={!RuntimeConfig.INFOS.disableBookingCreation}
++              hidden={!this.isBookingCreationDisabled()}
 +            >
 +              {this.props.t("bookingCreationDisabled")}
 +            </Alert>
@@ -664,14 +723,15 @@ index a13e45d7..8061b580 100644
 +                </div>
 +              </Form.Group>
 +            </div>
++
            </Form>
          </div>
        </div>
-@@ -2565,6 +2594,7 @@ class Search extends React.Component<Props, State> {
+@@ -2565,6 +2599,7 @@ class Search extends React.Component<Props, State> {
                variant="primary"
                disabled={
                  this.state.confirmingBooking ||
-+                RuntimeConfig.INFOS.disableBookingCreation ||
++                this.isBookingCreationDisabled() ||
                  (this.state.recurrence.active &&
                    this.state.recurrence.finalNumBookings === 0)
                }
