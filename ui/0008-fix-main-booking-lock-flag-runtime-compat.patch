@@ -1,0 +1,64 @@
+From 4323877c9e4f96002a46af3c7252070b73a3130d Mon Sep 17 00:00:00 2001
+From: Vikram-Kumar <Vikram-Kumar@ibm.com>
+Date: Tue, 2 Jun 2026 10:52:36 +0100
+Subject: [PATCH] fix(search): guard booking lock flag for runtime
+ compatibility
+
+---
+ ui/src/pages/search.tsx | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/ui/src/pages/search.tsx b/ui/src/pages/search.tsx
+index 8061b580..7b6a3831 100644
+--- a/ui/src/pages/search.tsx
++++ b/ui/src/pages/search.tsx
+@@ -724,7 +724,7 @@ class Search extends React.Component<Props, State> {
+       return;
+     }
+     if (item.available) {
+-      if (RuntimeConfig.INFOS.disableBookingCreation) {
++      if (this.isBookingCreationDisabled()) {
+         this.setState({
+           showError: true,
+           errorText: this.props.t("errorBookingCreationDisabled"),
+@@ -954,7 +954,7 @@ class Search extends React.Component<Props, State> {
+     if (e) {
+       e.preventDefault();
+     }
+-    if (RuntimeConfig.INFOS.disableBookingCreation) {
++    if (this.isBookingCreationDisabled()) {
+       this.setState({
+         showConfirm: false,
+         showError: true,
+@@ -1124,6 +1124,10 @@ class Search extends React.Component<Props, State> {
+     });
+   };
+ 
++  isBookingCreationDisabled = () => {
++    return Boolean((RuntimeConfig.INFOS as any).disableBookingCreation);
++  };
++
+   setAllDaySelection = (enabled: boolean, onDone?: () => void) => {
+     if (enabled === this.state.selectionAllDay) {
+       onDone?.();
+@@ -2238,7 +2242,7 @@ class Search extends React.Component<Props, State> {
+             <Alert
+               variant="warning"
+               className="margin-top-10 margin-bottom-0"
+-              hidden={!RuntimeConfig.INFOS.disableBookingCreation}
++              hidden={!this.isBookingCreationDisabled()}
+             >
+               {this.props.t("bookingCreationDisabled")}
+             </Alert>
+@@ -2594,7 +2598,7 @@ class Search extends React.Component<Props, State> {
+               variant="primary"
+               disabled={
+                 this.state.confirmingBooking ||
+-                RuntimeConfig.INFOS.disableBookingCreation ||
++                this.isBookingCreationDisabled() ||
+                 (this.state.recurrence.active &&
+                   this.state.recurrence.finalNumBookings === 0)
+               }
+-- 
+2.53.0
+
