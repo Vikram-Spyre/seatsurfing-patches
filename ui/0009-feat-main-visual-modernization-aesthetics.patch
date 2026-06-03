@@ -1,0 +1,849 @@
+From a331468d7a15447c2ba41a07ba276f9c81ba07b7 Mon Sep 17 00:00:00 2001
+From: GitHub Copilot <copilot@local>
+Date: Wed, 3 Jun 2026 14:50:01 +0100
+Subject: [PATCH] feat(ui): modernize app theme and surfaces
+
+---
+ ui/src/components/NavBar.tsx     |  61 ++++++++++++++-
+ ui/src/pages/_app.tsx            |   2 +
+ ui/src/pages/_document.tsx       |   5 ++
+ ui/src/pages/bookings.tsx        |   1 +
+ ui/src/styles/App.css            | 110 ++++++++++++++++++++++++++
+ ui/src/styles/Booking.css        |   9 ++-
+ ui/src/styles/NavBar.css         |  37 +++++++++
+ ui/src/styles/Search.css         | 127 +++++++++++++++++++++++++++----
+ ui/src/util/BrowserUtil.ts       |   2 +
+ ui/src/util/ThemeManager.test.ts |  76 ++++++++++++++++++
+ ui/src/util/ThemeManager.ts      | 106 ++++++++++++++++++++++++++
+ 11 files changed, 520 insertions(+), 16 deletions(-)
+ create mode 100644 ui/src/util/ThemeManager.test.ts
+ create mode 100644 ui/src/util/ThemeManager.ts
+
+diff --git a/ui/src/components/NavBar.tsx b/ui/src/components/NavBar.tsx
+index 5a60193c..9270290e 100644
+--- a/ui/src/components/NavBar.tsx
++++ b/ui/src/components/NavBar.tsx
+@@ -17,6 +17,8 @@ import {
+   Calendar as IconCalendar,
+   PlusSquare as IconPlus,
+   User as IconUser,
++  Moon as IconMoon,
++  Sun as IconSun,
+ } from "react-feather";
+ import { NextRouter } from "next/router";
+ import withReadyRouter from "./withReadyRouter";
+@@ -27,6 +29,7 @@ import User from "@/types/User";
+ import Ajax from "@/util/Ajax";
+ import LanguageSelector from "./LanguageSelector";
+ import BrandMark from "./BrandMark";
++import ThemeManager, { AppTheme } from "@/util/ThemeManager";
+ 
+ interface State {
+   showMergeInit: boolean;
+@@ -37,6 +40,7 @@ interface State {
+   mergeRequests: MergeRequest[];
+   allowMergeInit: boolean;
+   allowAdmin: boolean;
++  theme: AppTheme;
+ }
+ 
+ interface Props {
+@@ -56,16 +60,33 @@ class NavBar extends React.Component<Props, State> {
+       mergeRequests: [],
+       allowMergeInit: false,
+       allowAdmin: false,
++      theme: ThemeManager.THEME_LIGHT,
+     };
+   }
+ 
+   componentDidMount = () => {
++    this.setState({ theme: ThemeManager.getCurrentTheme() });
++    if (typeof window !== "undefined") {
++      window.addEventListener(
++        ThemeManager.EVENT_THEME_CHANGE,
++        this.onThemeChange as EventListener,
++      );
++    }
+     if (!Ajax.hasAccessToken()) {
+       return;
+     }
+     this.loadData();
+   };
+ 
++  componentWillUnmount() {
++    if (typeof window !== "undefined") {
++      window.removeEventListener(
++        ThemeManager.EVENT_THEME_CHANGE,
++        this.onThemeChange as EventListener,
++      );
++    }
++  }
++
+   loadData = () => {
+     User.getMergeRequests().then((list) => {
+       this.setState({ mergeRequests: list });
+@@ -125,6 +146,18 @@ class NavBar extends React.Component<Props, State> {
+     });
+   };
+ 
++  onThemeChange = (event: Event) => {
++    const nextTheme = (event as CustomEvent<AppTheme>).detail;
++    this.setState({
++      theme: ThemeManager.normalizeTheme(nextTheme),
++    });
++  };
++
++  toggleTheme = (e: any) => {
++    e.preventDefault();
++    this.setState({ theme: ThemeManager.toggleTheme() });
++  };
++
+   renderMergeRequest = (item: MergeRequest) => {
+     return (
+       <p key={item.id}>
+@@ -141,9 +174,33 @@ class NavBar extends React.Component<Props, State> {
+     let adminButton = <></>;
+     let initMergeButton = <></>;
+     let mergeRequestsButton = <></>;
++    let themeToggleButton = <></>;
+     let collapsable = <></>;
+     let buddies = <></>;
+ 
++    themeToggleButton = (
++      <Nav.Link
++        onClick={this.toggleTheme}
++        className="icon-link theme-toggle-link"
++        aria-label={
++          this.state.theme === ThemeManager.THEME_DARK
++            ? "Switch to light mode"
++            : "Switch to dark mode"
++        }
++        title={
++          this.state.theme === ThemeManager.THEME_DARK
++            ? "Switch to light mode"
++            : "Switch to dark mode"
++        }
++      >
++        {this.state.theme === ThemeManager.THEME_DARK ? (
++          <IconSun className="feather feather-lg" />
++        ) : (
++          <IconMoon className="feather feather-lg" />
++        )}
++      </Nav.Link>
++    );
++
+     if (!RuntimeConfig.EMBEDDED) {
+       if (this.state.allowAdmin) {
+         adminButton = (
+@@ -222,6 +279,7 @@ class NavBar extends React.Component<Props, State> {
+         <Nav className="ms-auto">
+           {initMergeButton}
+           {mergeRequestsButton}
++          {themeToggleButton}
+           <Nav.Link as="span" className="icon-link d-none d-xl-flex pe-none">
+             <IconUser className="feather feather-lg" />
+             {RuntimeConfig.INFOS.username}
+@@ -243,8 +301,7 @@ class NavBar extends React.Component<Props, State> {
+     return (
+       <>
+         <Navbar
+-          bg="light"
+-          variant="light"
++          className="app-navbar"
+           fixed="top"
+           expand={RuntimeConfig.EMBEDDED ? true : "lg"}
+         >
+diff --git a/ui/src/pages/_app.tsx b/ui/src/pages/_app.tsx
+index 55068dd5..b95e2095 100644
+--- a/ui/src/pages/_app.tsx
++++ b/ui/src/pages/_app.tsx
+@@ -30,6 +30,7 @@ import NotFoundModal from "@/components/NotFoundModal";
+ import { getFaviconHref } from "@/util/Branding";
+ import User from "@/types/User";
+ import Router from "next/router";
++import ThemeManager from "@/util/ThemeManager";
+ 
+ interface State {
+   isLoading: boolean;
+@@ -76,6 +77,7 @@ class App extends React.Component<Props, State> {
+   }
+ 
+   componentDidMount() {
++    ThemeManager.initializeTheme();
+     Ajax.onUnauthorized = () => this.setState({ showSessionExpired: true });
+     Ajax.onServerError = () => this.setState({ showServerError: true });
+     Ajax.onNotFound = () => this.setState({ showNotFound: true });
+diff --git a/ui/src/pages/_document.tsx b/ui/src/pages/_document.tsx
+index 424f94db..1f225d2f 100644
+--- a/ui/src/pages/_document.tsx
++++ b/ui/src/pages/_document.tsx
+@@ -15,6 +15,7 @@ type Props = DocumentProps & {
+ class Doc extends Document<Props> {
+   render() {
+     const nonce = randomBytes(128).toString("base64");
++    const themeInitScript = `(function(){var theme='light';try{var stored=window.localStorage.getItem('appTheme');if(stored==='dark'||stored==='light'){theme=stored;}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){theme='dark';}}catch(e){}document.documentElement.setAttribute('data-theme',theme);document.documentElement.setAttribute('data-bs-theme',theme);}());`;
+     const csp = new Map<string, string[]>();
+     csp.set("default-src", ["'self'"]);
+     csp.set("form-action", ["'self'"]);
+@@ -46,6 +47,10 @@ class Doc extends Document<Props> {
+         <Head nonce={nonce}>
+           <meta name="robots" content="noindex" />
+           <meta httpEquiv="Content-Security-Policy" content={cspString} />
++          <script
++            nonce={nonce}
++            dangerouslySetInnerHTML={{ __html: themeInitScript }}
++          />
+         </Head>
+         <body>
+           <Main />
+diff --git a/ui/src/pages/bookings.tsx b/ui/src/pages/bookings.tsx
+index b31cc4c3..906c784a 100644
+--- a/ui/src/pages/bookings.tsx
++++ b/ui/src/pages/bookings.tsx
+@@ -165,6 +165,7 @@ class Bookings extends React.Component<Props, State> {
+       <ListGroup.Item
+         key={item.id}
+         action={true}
++        className="booking-list-item"
+         onClick={(e) => {
+           e.preventDefault();
+           this.onItemPress(item);
+diff --git a/ui/src/styles/App.css b/ui/src/styles/App.css
+index 0c29cc3f..159cc066 100644
+--- a/ui/src/styles/App.css
++++ b/ui/src/styles/App.css
+@@ -1,3 +1,51 @@
++:root {
++  --app-font-family:
++    "Inter",
++    "Plus Jakarta Sans",
++    "SF Pro Display",
++    system-ui,
++    -apple-system,
++    "Segoe UI",
++    sans-serif;
++  --app-bg: #f4f1ea;
++  --app-bg-accent: rgba(191, 219, 254, 0.18);
++  --app-surface: rgba(255, 252, 247, 0.92);
++  --app-surface-strong: #ffffff;
++  --app-input-bg: rgba(255, 255, 255, 0.94);
++  --app-text: #1f2937;
++  --app-muted: #64748b;
++  --app-border: rgba(148, 163, 184, 0.3);
++  --app-hover-bg: rgba(148, 163, 184, 0.14);
++  --app-navbar-bg: rgba(248, 245, 239, 0.88);
++  --app-shadow-sm: 0 4px 6px -1px rgb(15 23 42 / 0.08);
++  --app-shadow-md: 0 18px 38px -24px rgb(15 23 42 / 0.26);
++  --app-shadow-lg: 0 24px 50px -30px rgb(15 23 42 / 0.35);
++  --bs-body-font-family: var(--app-font-family);
++  --bs-body-bg: var(--app-bg);
++  --bs-body-color: var(--app-text);
++  --bs-border-color: var(--app-border);
++  --bs-secondary-bg: var(--app-surface);
++  --bs-tertiary-bg: var(--app-surface-strong);
++  --bs-emphasis-color: var(--app-text);
++}
++
++html[data-theme="dark"] {
++  color-scheme: dark;
++  --app-bg: #111827;
++  --app-bg-accent: rgba(15, 23, 42, 0.65);
++  --app-surface: rgba(17, 24, 39, 0.88);
++  --app-surface-strong: #1f2937;
++  --app-input-bg: rgba(31, 41, 55, 0.92);
++  --app-text: #e5edf7;
++  --app-muted: #9aa9bd;
++  --app-border: rgba(148, 163, 184, 0.22);
++  --app-hover-bg: rgba(148, 163, 184, 0.16);
++  --app-navbar-bg: rgba(15, 23, 42, 0.82);
++  --app-shadow-sm: 0 10px 24px -18px rgb(2 6 23 / 0.9);
++  --app-shadow-md: 0 24px 48px -28px rgb(2 6 23 / 0.92);
++  --app-shadow-lg: 0 30px 70px -36px rgb(2 6 23 / 0.95);
++}
++
+ html,
+ body,
+ div#__next {
+@@ -12,12 +60,73 @@ div#__next {
+   vertical-align: text-bottom;
+ }
+ 
++body {
++  background:
++    radial-gradient(circle at top, var(--app-bg-accent), transparent 38%),
++    var(--app-bg);
++  color: var(--app-text);
++  font-family: var(--app-font-family);
++  transition:
++    background-color 0.2s ease,
++    color 0.2s ease;
++}
++
++.modal-content,
++.dropdown-menu {
++  background-color: var(--app-surface-strong);
++  box-shadow: var(--app-shadow-lg);
++  border-color: var(--bs-border-color);
++}
++
++.list-group-item,
++.form-control,
++.form-select,
++.input-group-text,
++.table,
++.btn-outline-dark,
++.btn-outline-secondary {
++  border-color: var(--bs-border-color);
++}
++
++.list-group-item,
++.form-control,
++.form-select,
++.input-group-text,
++.dropdown-menu {
++  background-color: var(--app-surface-strong);
++  color: var(--app-text);
++}
++
++.form-control::placeholder {
++  color: var(--app-muted);
++}
++
++.btn-outline-dark,
++.btn-outline-secondary {
++  color: var(--app-text);
++}
++
++.btn-outline-dark:hover,
++.btn-outline-secondary:hover {
++  background-color: var(--app-hover-bg);
++  color: var(--app-text);
++}
++
++.text-muted,
++.form-text {
++  color: var(--app-muted) !important;
++}
++
+ .loading-overlay {
+   position: fixed;
+   top: 0;
+   left: 0;
+   right: 0;
+   bottom: 0;
++  background-color: color-mix(in srgb, var(--app-bg) 60%, transparent);
++}
++
++#root-loading {
+   background-color: rgba(255, 255, 255, 0.4);
+ }
+ 
+@@ -27,6 +136,7 @@ div#__next {
+ 
+ h2 {
+   margin-top: 100px;
++  font-family: var(--app-font-family);
+ }
+ 
+ .display-block {
+diff --git a/ui/src/styles/Booking.css b/ui/src/styles/Booking.css
+index 9c7dd1d6..fa1bfda6 100644
+--- a/ui/src/styles/Booking.css
++++ b/ui/src/styles/Booking.css
+@@ -7,9 +7,16 @@ select.form-select option:disabled {
+   color: #bcbbbb;
+ }
+ body {
+-  font-family: Helvetica, sans-serif;
++  font-family: var(--app-font-family);
+ }
+ 
+ .container {
+   display: flex;
+ }
++
++.booking-list-item {
++  margin-bottom: 12px;
++  border-radius: 14px !important;
++  background-color: var(--app-surface-strong);
++  box-shadow: var(--app-shadow-sm);
++}
+diff --git a/ui/src/styles/NavBar.css b/ui/src/styles/NavBar.css
+index 17f92268..63a0e0a1 100644
+--- a/ui/src/styles/NavBar.css
++++ b/ui/src/styles/NavBar.css
+@@ -3,6 +3,20 @@
+   padding-bottom: 0;
+ }
+ 
++.app-navbar {
++  background: var(--app-navbar-bg);
++  box-shadow: var(--app-shadow-sm);
++  backdrop-filter: blur(14px);
++  border-bottom: 1px solid var(--bs-border-color);
++}
++
++.app-navbar .navbar-brand {
++  padding: 0.3rem 0.6rem;
++  border-radius: 999px;
++  background: var(--app-surface-strong);
++  box-shadow: var(--app-shadow-sm);
++}
++
+ .navbar-brand > img {
+   height: 2rem;
+ }
+@@ -13,6 +27,29 @@
+   line-height: 2rem;
+ }
+ 
++.app-navbar .navbar-nav .nav-link,
++.app-navbar .navbar-brand,
++.app-navbar .navbar-toggler {
++  color: var(--app-text);
++}
++
+ .navbar-nav .nav-link.active {
+   color: var(--bs-primary) !important;
+ }
++
++.theme-toggle-link {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 42px;
++  height: 42px;
++  border-radius: 999px;
++  margin-inline: 4px;
++  background: var(--app-surface-strong);
++  box-shadow: var(--app-shadow-sm);
++}
++
++.theme-toggle-link:hover,
++.theme-toggle-link:focus {
++  background: var(--app-hover-bg);
++}
+diff --git a/ui/src/styles/Search.css b/ui/src/styles/Search.css
+index 9be8bc7e..4adf8d51 100644
+--- a/ui/src/styles/Search.css
++++ b/ui/src/styles/Search.css
+@@ -4,8 +4,8 @@
+   font-size: 16px;
+   font-weight: 400;
+   line-height: 1.5;
+-  color: #495057;
+-  background-color: #fff;
++  color: var(--app-text);
++  background-color: var(--app-input-bg);
+   background-clip: padding-box;
+   border: 1px solid #ced4da;
+   border-radius: 0.25rem;
+@@ -36,7 +36,7 @@
+ 
+ .mapScrollContainer::-webkit-scrollbar-thumb {
+   border-radius: 4px;
+-  background-color: rgba(0, 0, 0, 0.5);
++  background-color: rgba(100, 116, 139, 0.55);
+   -webkit-box-shadow: 0 0 1px rgba(255, 255, 255, 0.5);
+ }
+ 
+@@ -50,11 +50,24 @@
+   width: 100%;
+   height: auto;
+   font-size: 12px;
++  font-weight: 700;
+   color: white;
+   text-align: center;
+   margin: 0;
+   overflow: hidden;
+   white-space: nowrap;
++  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
++  pointer-events: none;
++}
++
++.space-label {
++  display: inline-block;
++  max-width: calc(100% - 8px);
++  padding: 2px 4px;
++  border-radius: 6px;
++  background: rgba(15, 23, 42, 0.2);
++  backdrop-filter: blur(1px);
++  pointer-events: none;
+ }
+ 
+ .space-box-vertical p {
+@@ -78,9 +91,11 @@
+   border-radius: 10px;
+   border-bottom-left-radius: 0px;
+   border-bottom-right-radius: 0px;
+-  box-shadow: 0px 0px 3px #555;
+-  background-color: white;
+-  opacity: 0.95;
++  box-shadow: var(--app-shadow-md);
++  border: 1px solid var(--bs-border-color);
++  background-color: var(--app-surface);
++  backdrop-filter: blur(16px);
++  opacity: 1;
+   z-index: 100;
+   transition: all 0.2s;
+ }
+@@ -100,10 +115,11 @@
+ }
+ 
+ .search-step-card {
+-  border: 1px solid #dfe4ea;
+-  border-radius: 10px;
+-  padding: 10px;
+-  background: #f8fafc;
++  border: 1px solid var(--bs-border-color);
++  border-radius: 14px;
++  padding: 12px;
++  background: var(--app-surface-strong);
++  box-shadow: var(--app-shadow-sm);
+ }
+ 
+ .search-step-title {
+@@ -112,13 +128,13 @@
+   gap: 8px;
+   font-size: 0.85rem;
+   font-weight: 600;
+-  color: #344054;
++  color: var(--app-text);
+   margin-bottom: 8px;
+   letter-spacing: 0.01em;
+ }
+ 
+ .search-step-divider {
+-  color: #98a2b3;
++  color: var(--app-muted);
+ }
+ 
+ .search-quick-actions {
+@@ -127,8 +143,47 @@
+   gap: 6px;
+ }
+ 
++.search-group-booking-summary {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.search-group-booking-count {
++  min-width: 32px;
++  padding: 4px 10px;
++  border-radius: 999px;
++  background: #d1fae5;
++  color: #115e59;
++  font-weight: 700;
++  text-align: center;
++}
++
++.search-group-seat-list {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.search-group-seat-chip {
++  border: 1px solid rgba(20, 184, 166, 0.3);
++  border-radius: 999px;
++  background: color-mix(in srgb, var(--app-surface-strong) 72%, #ccfbf1);
++  color: #115e59;
++  padding: 4px 10px;
++  font-size: 0.85rem;
++  font-weight: 600;
++}
++
++.search-group-booking-actions {
++  display: flex;
++  gap: 8px;
++  justify-content: flex-end;
++}
++
+ .container-search-config .btn-outline-dark:hover {
+-  background-color: #eee;
++  background-color: var(--app-hover-bg);
+ }
+ 
+ .container-search-config.minimized {
+@@ -186,6 +241,13 @@
+   padding-bottom: 250px;
+ }
+ 
++.space-list .list-group-item {
++  margin-bottom: 10px;
++  border-radius: 14px !important;
++  background-color: var(--app-surface-strong);
++  box-shadow: var(--app-shadow-sm);
++}
++
+ .space {
+   color: white;
+ }
+@@ -220,6 +282,10 @@
+   text-overflow: ellipsis;
+ }
+ 
++.space-list-item-selected {
++  box-shadow: inset 0 0 0 2px rgba(15, 118, 110, 0.35);
++}
++
+ .invalid-recurrence-config,
+ .invalid-search-config {
+   width: 100%;
+@@ -251,6 +317,41 @@ form#filter-locations-form .row {
+   position: relative;
+ }
+ 
++.space-group-selected {
++  box-shadow:
++    0 0 0 3px rgba(15, 118, 110, 0.35),
++    inset 0 0 0 2px rgba(255, 255, 255, 0.8);
++}
++
++.space-zone-match {
++  box-shadow:
++    0 0 0 2px rgba(14, 116, 144, 0.22),
++    inset 0 0 0 999px rgba(14, 116, 144, 0.08);
++}
++
++.space-zone-ribbon {
++  position: absolute;
++  left: 4px;
++  right: 4px;
++  bottom: -14px;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  border-radius: 999px;
++  padding: 1px 6px;
++  background: rgba(8, 145, 178, 0.92);
++  color: #ecfeff;
++  font-size: 10px;
++  font-weight: 700;
++  letter-spacing: 0.02em;
++  text-align: center;
++  pointer-events: none;
++}
++
++.space-group-booked {
++  outline: 2px solid rgba(255, 255, 255, 0.45);
++}
++
+ @media only screen and (min-width: 440px) {
+   .container-search-config {
+     width: calc(100% - 20px);
+diff --git a/ui/src/util/BrowserUtil.ts b/ui/src/util/BrowserUtil.ts
+index 96e934f5..96c4fee0 100644
+--- a/ui/src/util/BrowserUtil.ts
++++ b/ui/src/util/BrowserUtil.ts
+@@ -1,6 +1,8 @@
+ export default class BrowserUtil {
+   static LOCAL_STORAGE_KEY_SEARCH_VIEW = "searchListView";
+   static LOCAL_STORAGE_KEY_MY_BOOKINGS_VIEW = "myBookingsListView";
++  static LOCAL_STORAGE_KEY_SEARCH_BOOKER_NAMES = "searchBookerNames";
++  static LOCAL_STORAGE_KEY_THEME = "appTheme";
+ 
+   static tryLocalStorageSetItem(key: string, value: string): boolean {
+     if (window === undefined || window.localStorage === undefined) return false;
+diff --git a/ui/src/util/ThemeManager.test.ts b/ui/src/util/ThemeManager.test.ts
+new file mode 100644
+index 00000000..346b69f2
+--- /dev/null
++++ b/ui/src/util/ThemeManager.test.ts
+@@ -0,0 +1,76 @@
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import ThemeManager from "./ThemeManager";
++import BrowserUtil from "./BrowserUtil";
++
++describe("ThemeManager", () => {
++  beforeEach(() => {
++    document.documentElement.removeAttribute("data-theme");
++    document.documentElement.removeAttribute("data-bs-theme");
++    document.head.innerHTML =
++      '<meta name="theme-color" content="#343a40">' +
++      '<meta name="apple-mobile-web-app-status-bar-style" content="default">';
++    window.localStorage.clear();
++    Object.defineProperty(window, "matchMedia", {
++      writable: true,
++      value: vi.fn().mockImplementation((query: string) => ({
++        matches: query === "(prefers-color-scheme: dark)" ? false : false,
++        media: query,
++        onchange: null,
++        addListener: vi.fn(),
++        removeListener: vi.fn(),
++        addEventListener: vi.fn(),
++        removeEventListener: vi.fn(),
++        dispatchEvent: vi.fn(),
++      })),
++    });
++  });
++
++  it("prefers the persisted theme", () => {
++    window.localStorage.setItem(
++      BrowserUtil.LOCAL_STORAGE_KEY_THEME,
++      ThemeManager.THEME_DARK,
++    );
++
++    expect(ThemeManager.getPreferredTheme()).toBe(ThemeManager.THEME_DARK);
++  });
++
++  it("falls back to the system preference when nothing is stored", () => {
++    Object.defineProperty(window, "matchMedia", {
++      writable: true,
++      value: vi.fn().mockImplementation((query: string) => ({
++        matches: query === "(prefers-color-scheme: dark)",
++        media: query,
++        onchange: null,
++        addListener: vi.fn(),
++        removeListener: vi.fn(),
++        addEventListener: vi.fn(),
++        removeEventListener: vi.fn(),
++        dispatchEvent: vi.fn(),
++      })),
++    });
++
++    expect(ThemeManager.getPreferredTheme()).toBe(ThemeManager.THEME_DARK);
++  });
++
++  it("applies and persists the selected theme", () => {
++    ThemeManager.applyTheme(ThemeManager.THEME_DARK, true);
++
++    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
++    expect(document.documentElement.getAttribute("data-bs-theme")).toBe(
++      "dark",
++    );
++    expect(
++      document
++        .querySelector('meta[name="theme-color"]')
++        ?.getAttribute("content"),
++    ).toBe("#111827");
++    expect(
++      document
++        .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
++        ?.getAttribute("content"),
++    ).toBe("black-translucent");
++    expect(window.localStorage.getItem(BrowserUtil.LOCAL_STORAGE_KEY_THEME)).toBe(
++      "dark",
++    );
++  });
++});
+\ No newline at end of file
+diff --git a/ui/src/util/ThemeManager.ts b/ui/src/util/ThemeManager.ts
+new file mode 100644
+index 00000000..af0d95de
+--- /dev/null
++++ b/ui/src/util/ThemeManager.ts
+@@ -0,0 +1,106 @@
++import BrowserUtil from "./BrowserUtil";
++
++export type AppTheme = "light" | "dark";
++
++export default class ThemeManager {
++  static readonly THEME_LIGHT: AppTheme = "light";
++  static readonly THEME_DARK: AppTheme = "dark";
++  static readonly EVENT_THEME_CHANGE = "seatsurfing-theme-change";
++
++  static normalizeTheme(theme: string | null | undefined): AppTheme {
++    return theme === ThemeManager.THEME_DARK
++      ? ThemeManager.THEME_DARK
++      : ThemeManager.THEME_LIGHT;
++  }
++
++  static getThemeColor(theme: AppTheme): string {
++    return theme === ThemeManager.THEME_DARK ? "#111827" : "#f4f1ea";
++  }
++
++  static getPreferredTheme(): AppTheme {
++    const stored = BrowserUtil.tryLocalStorageGetItem(
++      BrowserUtil.LOCAL_STORAGE_KEY_THEME,
++      "",
++    );
++    if (
++      stored === ThemeManager.THEME_DARK ||
++      stored === ThemeManager.THEME_LIGHT
++    ) {
++      return stored;
++    }
++    if (
++      typeof window !== "undefined" &&
++      typeof window.matchMedia === "function" &&
++      window.matchMedia("(prefers-color-scheme: dark)").matches
++    ) {
++      return ThemeManager.THEME_DARK;
++    }
++    return ThemeManager.THEME_LIGHT;
++  }
++
++  static getCurrentTheme(): AppTheme {
++    if (typeof document === "undefined") {
++      return ThemeManager.THEME_LIGHT;
++    }
++    return ThemeManager.normalizeTheme(
++      document.documentElement.getAttribute("data-theme"),
++    );
++  }
++
++  static applyTheme(theme: AppTheme, persist: boolean = false): AppTheme {
++    if (typeof document === "undefined") {
++      return theme;
++    }
++
++    const resolvedTheme = ThemeManager.normalizeTheme(theme);
++    const root = document.documentElement;
++
++    root.setAttribute("data-theme", resolvedTheme);
++    root.setAttribute("data-bs-theme", resolvedTheme);
++
++    const themeMeta = document.querySelector('meta[name="theme-color"]');
++    if (themeMeta) {
++      themeMeta.setAttribute("content", ThemeManager.getThemeColor(resolvedTheme));
++    }
++
++    const statusBarMeta = document.querySelector(
++      'meta[name="apple-mobile-web-app-status-bar-style"]',
++    );
++    if (statusBarMeta) {
++      statusBarMeta.setAttribute(
++        "content",
++        resolvedTheme === ThemeManager.THEME_DARK ? "black-translucent" : "default",
++      );
++    }
++
++    if (persist) {
++      BrowserUtil.tryLocalStorageSetItem(
++        BrowserUtil.LOCAL_STORAGE_KEY_THEME,
++        resolvedTheme,
++      );
++    }
++
++    if (typeof window !== "undefined") {
++      window.dispatchEvent(
++        new CustomEvent(ThemeManager.EVENT_THEME_CHANGE, {
++          detail: resolvedTheme,
++        }),
++      );
++    }
++
++    return resolvedTheme;
++  }
++
++  static initializeTheme(): AppTheme {
++    return ThemeManager.applyTheme(ThemeManager.getPreferredTheme());
++  }
++
++  static toggleTheme(): AppTheme {
++    return ThemeManager.applyTheme(
++      ThemeManager.getCurrentTheme() === ThemeManager.THEME_DARK
++        ? ThemeManager.THEME_LIGHT
++        : ThemeManager.THEME_DARK,
++      true,
++    );
++  }
++}
+\ No newline at end of file
+-- 
+2.53.0
+
